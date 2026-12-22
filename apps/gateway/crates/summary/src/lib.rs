@@ -60,7 +60,7 @@ mod zoom;
 pub use change::ChangeHint;
 pub use records::{ContextField, CurrentRecord, RecordResolver, Subject};
 use records::{Named, RecordRef, Target};
-pub use redact::{is_sensitive_key, is_url_credential, mask_secrets};
+pub use redact::{is_sensitive_key, is_url_credential, mask_secrets, redact_url_credentials};
 
 // ── Limits ───────────────────────────────────────────────────────────────
 

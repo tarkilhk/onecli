@@ -14,7 +14,6 @@
 //! - Delivery failures are logged without the webhook URL and never block or
 //!   fail-open a held request.
 
-use std::borrow::Cow;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -46,7 +45,6 @@ const DETAILS_MAX: usize = 50;
 const DETAIL_LABEL_MAX: usize = 120;
 const DETAIL_TEXT_MAX: usize = 3000;
 const RECORD_TEXT_MAX: usize = 50_000;
-const MASK: &str = "***";
 
 /// How a held approval ended, as reported in `approval.resolved`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -411,50 +409,6 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     format!("{kept}… ({} more characters not shown)", count - max_chars)
 }
 
-fn query_credential_name(pair: &str) -> Option<&str> {
-    pair.split_once('=')
-        .map(|(name, _)| name)
-        .filter(|name| summary::is_url_credential(name))
-}
-
-/// Mask the values of credential-looking query parameters in a request path.
-fn redact_path_query(path: &str) -> Cow<'_, str> {
-    let Some((base, rest)) = path.split_once('?') else {
-        return Cow::Borrowed(path);
-    };
-    let (query, fragment) = match rest.split_once('#') {
-        Some((q, f)) => (q, Some(f)),
-        None => (rest, None),
-    };
-    if !query
-        .split('&')
-        .any(|pair| query_credential_name(pair).is_some())
-    {
-        return Cow::Borrowed(path);
-    }
-    let mut masked = String::with_capacity(path.len());
-    masked.push_str(base);
-    masked.push('?');
-    for (i, pair) in query.split('&').enumerate() {
-        if i > 0 {
-            masked.push('&');
-        }
-        match query_credential_name(pair) {
-            Some(name) => {
-                masked.push_str(name);
-                masked.push('=');
-                masked.push_str(MASK);
-            }
-            None => masked.push_str(pair),
-        }
-    }
-    if let Some(frag) = fragment {
-        masked.push('#');
-        masked.push_str(frag);
-    }
-    Cow::Owned(masked)
-}
-
 fn bulk_field_text(
     bulk: &summary::bulk::BulkChange,
     row: &summary::bulk::BulkRow,
@@ -603,7 +557,7 @@ pub fn pending_payload(approval: &PendingApproval) -> Value {
         .as_ref()
         .map(|t| t.tool_id.as_str());
     let action = approval.summary.as_ref().map(|s| s.action.as_str());
-    let path = redact_path_query(&approval.path);
+    let path = summary::redact_url_credentials(&approval.path);
 
     json!({
         "event": "approval.pending",

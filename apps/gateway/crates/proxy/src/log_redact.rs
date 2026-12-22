@@ -16,48 +16,13 @@
 
 use std::borrow::Cow;
 
-/// Shown in place of a masked value.
-const MASK: &str = "***";
-
-/// The name of a `name=value` query pair when that name marks a credential.
-fn credential_name(pair: &str) -> Option<&str> {
-    pair.split_once('=')
-        .map(|(name, _)| name)
-        .filter(|name| summary::is_url_credential(name))
-}
-
 /// `url` (a full URL or a bare path-and-query) with the value of every
 /// credential-looking query parameter replaced by `***`.
 ///
-/// The scheme, host, path, parameter names and every other value are kept so
-/// the line is still useful. Borrowed unchanged when nothing needs masking
-/// (no query, or no credential in it): this runs on every proxied request.
-/// String-based on purpose: odd input must degrade to "logged, minus anything
-/// sensitive", never panic.
+/// Delegates to [`summary::redact_url_credentials`] so gateway log lines and
+/// outbound approval webhooks always mask the exact same query parameters.
 pub(crate) fn redact_for_log(url: &str) -> Cow<'_, str> {
-    let Some((base, query)) = url.split_once('?') else {
-        return Cow::Borrowed(url);
-    };
-    if !query.split('&').any(|pair| credential_name(pair).is_some()) {
-        return Cow::Borrowed(url);
-    }
-    let mut masked = String::with_capacity(url.len());
-    masked.push_str(base);
-    masked.push('?');
-    for (i, pair) in query.split('&').enumerate() {
-        if i > 0 {
-            masked.push('&');
-        }
-        match credential_name(pair) {
-            Some(name) => {
-                masked.push_str(name);
-                masked.push('=');
-                masked.push_str(MASK);
-            }
-            None => masked.push_str(pair),
-        }
-    }
-    Cow::Owned(masked)
+    summary::redact_url_credentials(url)
 }
 
 #[cfg(test)]
