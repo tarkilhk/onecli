@@ -115,6 +115,8 @@ pub async fn hold(
         store.remove(org_id, workspace_id, id).await;
         return HoldOutcome::StoreUnavailable;
     }
+    guard.mark_stored();
+    crate::webhook::notify_pending(approval);
     on_stored();
 
     let mut shutdown_signal = shutdown::subscribe();
@@ -136,7 +138,7 @@ pub async fn hold(
     guard.defuse();
     store.remove(org_id, workspace_id, id).await;
 
-    match waited {
+    let result = match waited {
         None if was_withdrawn => HoldOutcome::Withdrawn,
         None => HoldOutcome::ShuttingDown,
         Some(Err(error)) => HoldOutcome::WaitFailed(error),
@@ -153,7 +155,25 @@ pub async fn hold(
                 decided_by: None,
             },
         },
-    }
+    };
+    let resolved = match &result {
+        HoldOutcome::Approved { .. } => crate::webhook::ResolvedOutcome::Approved,
+        HoldOutcome::Rejected {
+            rejection: Rejection::Declined,
+            ..
+        } => crate::webhook::ResolvedOutcome::Denied,
+        HoldOutcome::Rejected {
+            rejection: Rejection::Expired,
+            ..
+        } => crate::webhook::ResolvedOutcome::Expired,
+        HoldOutcome::Withdrawn => crate::webhook::ResolvedOutcome::Withdrawn,
+        HoldOutcome::ShuttingDown => crate::webhook::ResolvedOutcome::ShuttingDown,
+        HoldOutcome::WaitFailed(_) | HoldOutcome::StoreUnavailable => {
+            crate::webhook::ResolvedOutcome::Cancelled
+        }
+    };
+    crate::webhook::notify_resolved(id, workspace_id, resolved);
+    result
 }
 
 #[cfg(test)]
