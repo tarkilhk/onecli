@@ -264,6 +264,7 @@ pub async fn run(mut hooks: Hooks) -> Result<()> {
         approval::webhook::WebhookConfig::from_env().map_err(anyhow::Error::msg)?
     {
         let webhook = approval::webhook::ApprovalWebhook::build(webhook_config)
+            .await
             .map_err(anyhow::Error::msg)?;
         info!(
             target = webhook.target_origin(),
