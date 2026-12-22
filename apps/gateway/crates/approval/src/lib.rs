@@ -28,6 +28,7 @@ use tokio::sync::{broadcast, watch};
 use tracing::{debug, warn};
 
 pub mod hold;
+pub mod webhook;
 
 // ── Constants ──────────────────────────────────────────────────────────
 
@@ -357,6 +358,7 @@ pub struct ApprovalGuard {
     store: Arc<dyn ApprovalStore>,
     log_id: Option<String>,
     pool: Option<sqlx::PgPool>,
+    stored: bool,
 }
 
 impl ApprovalGuard {
@@ -373,7 +375,12 @@ impl ApprovalGuard {
             store,
             log_id: None,
             pool: None,
+            stored: false,
         }
+    }
+
+    pub fn mark_stored(&mut self) {
+        self.stored = true;
     }
 
     pub fn set_log_context(&mut self, log_id: String, pool: sqlx::PgPool) {
@@ -397,8 +404,16 @@ impl Drop for ApprovalGuard {
             let workspace_id = self.workspace_id.clone();
             let log_id = self.log_id.take();
             let pool = self.pool.take();
+            let stored = self.stored;
             tokio::spawn(async move {
                 store.remove(&org_id, &workspace_id, &id).await;
+                if stored {
+                    crate::webhook::notify_resolved(
+                        &id,
+                        &workspace_id,
+                        crate::webhook::ResolvedOutcome::Cancelled,
+                    );
+                }
                 if let (Some(log_id), Some(pool)) = (log_id, pool) {
                     if let Err(e) = sqlx::query(
                         "UPDATE request_logs \
