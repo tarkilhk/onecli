@@ -12,6 +12,8 @@
 //! list for those, and both the card's query rows and the gateway's log
 //! lines mask by it.
 
+use std::borrow::Cow;
+
 use percent_encoding::percent_decode_str;
 use serde_json::Value;
 
@@ -69,6 +71,61 @@ pub fn is_url_credential(name: &str) -> bool {
     name.ends_with("key")
         || is_sensitive_key(&name)
         || URL_CREDENTIAL_FRAGMENTS.iter().any(|f| name.contains(f))
+}
+
+/// Shown in place of a masked query parameter value.
+const QUERY_MASK: &str = "***";
+
+/// The name of a `name=value` query pair when that name marks a credential.
+fn query_credential_name(pair: &str) -> Option<&str> {
+    pair.split_once('=')
+        .map(|(name, _)| name)
+        .filter(|name| is_url_credential(name))
+}
+
+/// `url` (a full URL or a bare path-and-query) with the value of every
+/// credential-looking query parameter replaced by `***`.
+///
+/// The scheme, host, path, parameter names, fragment, and every other value
+/// are kept so the string stays useful. Borrowed unchanged when nothing needs
+/// masking (no query, or no credential in it). String-based on purpose so odd
+/// input degrades safely and never panics.
+#[must_use]
+pub fn redact_url_credentials(url: &str) -> Cow<'_, str> {
+    let Some((base, rest)) = url.split_once('?') else {
+        return Cow::Borrowed(url);
+    };
+    let (query, fragment) = match rest.split_once('#') {
+        Some((q, f)) => (q, Some(f)),
+        None => (rest, None),
+    };
+    if !query
+        .split('&')
+        .any(|pair| query_credential_name(pair).is_some())
+    {
+        return Cow::Borrowed(url);
+    }
+    let mut masked = String::with_capacity(url.len());
+    masked.push_str(base);
+    masked.push('?');
+    for (i, pair) in query.split('&').enumerate() {
+        if i > 0 {
+            masked.push('&');
+        }
+        match query_credential_name(pair) {
+            Some(name) => {
+                masked.push_str(name);
+                masked.push('=');
+                masked.push_str(QUERY_MASK);
+            }
+            None => masked.push_str(pair),
+        }
+    }
+    if let Some(frag) = fragment {
+        masked.push('#');
+        masked.push_str(frag);
+    }
+    Cow::Owned(masked)
 }
 
 /// A parsed value as the card may show it: a secret-named key's value is
